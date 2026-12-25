@@ -67,12 +67,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let encryption_key = std::env::var("DAPS_ENCRYPTION_KEY").unwrap_or_else(|_| {
-        if opt.verbose {
-            eprintln!("DAPS_ENCRYPTION_KEY not set, using default");
+    let encryption_key = match encryption::require_key(std::env::var("DAPS_ENCRYPTION_KEY").ok()) {
+        Ok(key) => key,
+        Err(message) => {
+            eprintln!("{}", message);
+            std::process::exit(1);
         }
-        "default_key".to_string()
-    });
+    };
     let region = parse_region(&opt.region).map_err(|e| format!("Invalid region: {}", e))?;
     let base_path = opt.path.clone();
 

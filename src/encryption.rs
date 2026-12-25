@@ -4,6 +4,19 @@ use base64::{Engine as _, engine::general_purpose};
 use rand::{Rng, thread_rng};
 use sha2::{Digest, Sha256};
 
+/// Returns the cache encryption key, or an error message if it is missing or blank.
+/// There is deliberately no fallback: a key in public source code protects nothing.
+pub fn require_key(value: Option<String>) -> Result<String, String> {
+    match value {
+        Some(key) if !key.trim().is_empty() => Ok(key),
+        _ => Err("DAPS_ENCRYPTION_KEY is not set.\n\
+             daps encrypts its local cache with this key and will not run without it.\n\
+             Generate one with `openssl rand -base64 32`, store it safely, and export it in your shell.\n\
+             If you used daps without a key before, see \"Upgrading from the default key\" in the README."
+            .to_string()),
+    }
+}
+
 pub struct Encryption {
     pub enabled: bool,
     pub key: String,
@@ -88,5 +101,30 @@ impl Encryption {
                 .unwrap_or_else(|_| String::from("decryption error: invalid utf8")),
             Err(_) => String::from("decryption error: authentication failed"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_or_blank_key_is_rejected() {
+        assert!(require_key(None).is_err());
+        assert!(require_key(Some(String::new())).is_err());
+        assert!(require_key(Some("  ".to_string())).is_err());
+    }
+
+    #[test]
+    fn provided_key_is_kept_unchanged() {
+        // Trimming would change the derived key and break existing caches.
+        assert_eq!(require_key(Some(" my key ".to_string())).unwrap(), " my key ");
+    }
+
+    #[test]
+    fn value_round_trips_only_with_the_same_key() {
+        let encrypted = Encryption::new(true, "a".to_string()).encrypt_value("secret");
+        assert_eq!(Encryption::new(true, "a".to_string()).decrypt_value(&encrypted), "secret");
+        assert_ne!(Encryption::new(true, "b".to_string()).decrypt_value(&encrypted), "secret");
     }
 }

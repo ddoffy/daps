@@ -21,11 +21,11 @@ DAPS is a command-line tool that provides tab completion for AWS Parameter Store
 - `cargo fmt` - Code formatting (no custom configuration)
 
 ### Testing
-Note: This project currently has no test suite. Tests would need to be added for proper development.
+Note: Run `cargo test`. Only the encryption module has tests so far.
 
 ### Environment Setup
 The application uses environment variables:
-- `DAPS_ENCRYPTION_KEY` - Optional encryption key for parameter values (defaults to "default_key")
+- `DAPS_ENCRYPTION_KEY` - Required. Encrypts the local cache; daps exits with an error if it is unset or blank
 - `AWS_PROFILE` - AWS profile to use (standard AWS SDK behavior)
 - `AWS_REGION` - AWS region (can also be set via `--region` flag)
 

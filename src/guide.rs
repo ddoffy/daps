@@ -50,8 +50,8 @@ WRITE - these change AWS. Confirm with the user first.
 LOCAL CACHE
   Lives in --store-dir and is encrypted with the DAPS_ENCRYPTION_KEY
   environment variable. search reads only the cache, so run refresh (or
-  -r) first if it is empty or stale. Without the variable set, a built-in
-  default key is used: set your own key.
+  -r) first if it is empty or stale. Without the variable set, daps
+  exits with an error.
 
 SAFETY AND COST
   - Values are secrets. Do not echo them into logs or chat. When you only

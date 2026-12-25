@@ -43,7 +43,7 @@ Sanitization: `/` → `_` (via `get_sanitized_base_path()`). On startup the comp
 
 ### Encryption
 
-All cached values are encrypted with AES-256-GCM. Key is derived via SHA-256 from `DAPS_ENCRYPTION_KEY` env var (defaults to `"default_key"`). The `migration` command re-encrypts an existing cache with the current key.
+All cached values are encrypted with AES-256-GCM. Key is derived via SHA-256 from `DAPS_ENCRYPTION_KEY` env var, which is required (no default). The `migration` command encrypts a plain-text cache; it cannot change the key of an encrypted one.
 
 ## Key conventions
 

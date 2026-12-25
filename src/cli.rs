@@ -81,7 +81,7 @@ pub enum Subcommand {
     /// Refresh the entire local parameter cache from AWS SSM
     Refresh,
 
-    /// Re-encrypt the local cache with the current DAPS_ENCRYPTION_KEY
+    /// Encrypt a plain-text local cache (cannot change the key of an encrypted one)
     Migrate,
 
     /// Parse a Postgres connection string stored in a parameter

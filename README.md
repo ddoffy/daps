@@ -27,7 +27,7 @@ cargo install --path .
 
 | Variable | Required | Description |
 |---|---|---|
-| `DAPS_ENCRYPTION_KEY` | Yes | AES-256 key for encrypting the local cache |
+| `DAPS_ENCRYPTION_KEY` | Yes | Secret used to encrypt the local cache. daps exits with an error if it is unset or blank |
 | `AWS_REGION` / `--region` | No | Defaults to `us-east-1` |
 | `AWS_PROFILE` | No | Standard AWS profile selection |
 
@@ -119,7 +119,7 @@ daps reload-paths /myapp/prod/ /myapp/staging/
 # Re-fetch entire tree under base path
 daps refresh
 
-# Re-encrypt local cache with a new DAPS_ENCRYPTION_KEY
+# Encrypt a plain-text cache (not for changing keys, see "Local cache")
 daps migrate
 
 # Parse a Postgres connection string stored as a parameter
@@ -195,7 +195,18 @@ Parameters and secrets are cached in `~/parameters/` (override with `--store-dir
 ```
 
 Encryption: AES-256-GCM, key derived from `DAPS_ENCRYPTION_KEY` via SHA-256.  
-Run `daps migrate` after rotating the key.
+
+Generate a key with `openssl rand -base64 32` and keep it somewhere safe.
+
+### Upgrading from the default key
+
+Earlier versions used a built-in, publicly known key when `DAPS_ENCRYPTION_KEY` was unset. If you ran daps that way, treat the cached values as unencrypted:
+
+1. Set `DAPS_ENCRYPTION_KEY`.
+2. Delete the `values_*.txt` and `secrets_*.txt` files in your cache directory (`~/parameters/` by default). They only hold copies of what is in AWS.
+3. Run `daps refresh` for each base path you use. Secrets are cached again when you next fetch them.
+
+Follow the same steps after changing the key. Do not use `daps migrate` for this: it does not decrypt values with the old key.
 
 ---
 
