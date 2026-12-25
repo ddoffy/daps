@@ -36,7 +36,7 @@ CACHE (local files; reload/refresh read AWS)
   reload PATH         re-fetch one parameter into the cache
   reload-paths P...   re-fetch everything under one or more prefixes
   refresh             re-fetch the whole tree under --path
-  migrate             re-encrypt the cache with the current key
+  migrate             encrypt values still cached as plain text
 
 WRITE - these change AWS. Confirm with the user first.
   set PATH [VALUE]    update an existing parameter

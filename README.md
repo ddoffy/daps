@@ -79,7 +79,21 @@ Type a partial path and press `Tab` to expand.
 
 ---
 
-## For AI agents: `daps guide`
+## For AI agents: skill and guide
+
+### Skill
+
+[`skills/daps/SKILL.md`](skills/daps/SKILL.md) covers daily use and safety rules, so an agent that has it
+rarely needs the guide. To install it for Claude Code, run this in a clone of the repo:
+
+```sh
+mkdir -p ~/.claude/skills && cp -r skills/daps ~/.claude/skills/
+```
+
+In Claude Code it adds about 40 tokens to every session and about 290 more when it is used. The full guide is
+about 1,050.
+
+### `daps guide`
 
 `daps guide` prints a compact, self-contained reference (no AWS access needed). Agents should
 use the one-shot subcommands, not the REPL. To avoid re-reading it, run
