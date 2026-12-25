@@ -5,7 +5,7 @@ edition = "2024"
 description = "A command-line tool for managing AWS Systems Manager Parameter Store"
 license = "MIT"
 authors = ["D. Doffy <cuongnsm@gmail.com>"]
-homepage = "https://doffylaw.org"
+homepage = "https://ddoffy.org"
 repository = "https://github.com/ddoffy/daps"
 
 [dependencies]
