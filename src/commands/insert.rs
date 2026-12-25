@@ -7,7 +7,6 @@ pub async fn insert_value(
     helper: &mut ParamStoreHelper,
     raw: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    helper.completer.log(&format!("Inserting parameter: {}", raw));
     let path_and_value = raw.to_string();
 
     // Format: /path/to/parameter:value:Type
@@ -32,6 +31,5 @@ pub async fn insert_value(
         .update_all(path, value.to_string())
         .await?;
 
-    helper.completer.log(&format!("Inserted value: {}", value));
     Ok(value.to_string())
 }

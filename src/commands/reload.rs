@@ -7,7 +7,6 @@ pub async fn reload(
 ) -> Result<String, Box<dyn std::error::Error>> {
     helper.completer.log(&format!("Reloading parameter: {}", path));
     let value = helper.completer.get_set_value(path).await?;
-    helper.completer.log(&format!("Reloaded value: {}", value));
     Ok(value)
 }
 
@@ -18,6 +17,5 @@ pub async fn reload_by_path(
 ) -> Result<String, Box<dyn std::error::Error>> {
     helper.completer.log(&format!("Reloading parameter by path: {}", path));
     let value = helper.completer.get_set_value(path).await?;
-    helper.completer.log(&format!("Reloaded value: {}", value));
     Ok(value)
 }

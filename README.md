@@ -206,7 +206,9 @@ Earlier versions used a built-in, publicly known key when `DAPS_ENCRYPTION_KEY` 
 2. Delete the `values_*.txt` and `secrets_*.txt` files in your cache directory (`~/parameters/` by default). They only hold copies of what is in AWS.
 3. Run `daps refresh` for each base path you use. Secrets are cached again when you next fetch them.
 
-Follow the same steps after changing the key. Do not use `daps migrate` for this: it does not decrypt values with the old key.
+Follow the same steps after changing the key. `daps migrate` cannot do this: it only encrypts values still stored as plain text, and stops if it finds another key.
+
+If the key does not match the cache, commands that read the cache stop with an error. On Linux and macOS, cache files are readable only by you.
 
 ---
 

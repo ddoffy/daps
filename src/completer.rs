@@ -1,5 +1,5 @@
-use crate::encryption::Encryption;
-use crate::utils::replace_first_line_containing;
+use crate::encryption::{DecryptError, Encryption, looks_encrypted};
+use crate::utils::{open_private, prepare_store_dir, replace_first_line_containing};
 use rusoto_core::{Region, RusotoError};
 use rusoto_secretsmanager::{
     CreateSecretRequest, GetSecretValueRequest, ListSecretsRequest, PutSecretValueRequest,
@@ -51,9 +51,9 @@ impl ParameterCompleter {
         let secrets_client = SecretsManagerClient::new(region.clone());
         let client = SsmClient::new(region);
 
-        std::fs::create_dir_all(&store_dir).unwrap_or_else(|_| {
-            println!("Failed to create directory: {}", store_dir);
-        });
+        if let Err(e) = prepare_store_dir(&store_dir) {
+            eprintln!("Warning: cannot secure cache directory {}: {}", store_dir, e);
+        }
 
         Self {
             parameters: HashMap::new(),
@@ -101,7 +101,6 @@ impl ParameterCompleter {
         value: String,
     ) -> Result<(), Box<dyn std::error::Error>> {
         self.log(format!("Updating parameter: {}", path).as_str());
-        self.log(format!("New value: {}", value).as_str());
 
         let base_path = self.get_sanitized_base_path();
         let values_file = self.get_file_path(&base_path, "values");
@@ -116,10 +115,7 @@ impl ParameterCompleter {
 
         self.log(format!("Writing value to file: {}", values_file).as_str());
 
-        fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(values_file)?
+        open_private(&values_file, true)?
             .write_all(new_line.as_bytes())?;
 
         // Pass by reference — no HashMap clone
@@ -289,7 +285,7 @@ impl ParameterCompleter {
 
     pub async fn load_parameters(
         &mut self,
-    ) -> Result<(), RusotoError<rusoto_ssm::GetParametersByPathError>> {
+    ) -> Result<(), Box<dyn std::error::Error>> {
         self.parameters.clear();
         self.values.clear();
 
@@ -314,6 +310,10 @@ impl ParameterCompleter {
             }
 
             if let Err(e) = self.load_values_from_file(base_path.as_str(), &mut values_d) {
+                // A missing file just means nothing is cached yet. A wrong key must stop here.
+                if e.is::<DecryptError>() {
+                    return Err(e);
+                }
                 self.log(format!("Error loading values from file: {}", e).as_str());
             } else {
                 is_values_loaded = true;
@@ -341,7 +341,9 @@ impl ParameterCompleter {
                         let stem = fname
                             .trim_start_matches("values_")
                             .trim_end_matches(".txt");
-                        let _ = self.load_values_from_file(stem, &mut values_d);
+                        if let Err(e) = self.load_values_from_file(stem, &mut values_d) {
+                            eprintln!("Warning: skipped a cache file. {}", e);
+                        }
                     }
                 }
             }
@@ -428,6 +430,17 @@ impl ParameterCompleter {
         Ok(())
     }
 
+    fn wrong_key(file: &str, name: &str) -> DecryptError {
+        DecryptError(format!(
+            "Cannot decrypt the cached value of {} in {}. DAPS_ENCRYPTION_KEY is probably not \
+             the key this cache was written with. Set the original key, or delete that file \
+             and run `daps refresh`.",
+            name, file
+        ))
+    }
+
+    /// Encrypts any plain-text values left in the cache. Values already encrypted with the
+    /// current key are kept; if one uses another key, nothing is changed.
     pub async fn migrate_encryption(&self) -> Result<(), Box<dyn std::error::Error>> {
         let base_path = self.get_sanitized_base_path();
         let file_path = self.get_file_path(&base_path, "values");
@@ -442,17 +455,23 @@ impl ParameterCompleter {
 
         for line in reader.lines() {
             let line = line?;
-            if line.contains(':') {
-                let parts: Vec<&str> = line.split(':').collect();
-                if parts.len() == 2 {
-                    let key = parts[0].trim();
-                    let value = parts[1].trim();
-                    lines.push(format!("{}: {}", key, self.encryption.encrypt_value(value)));
-                }
+            // Parameter names cannot contain ':', but plain-text values can.
+            if let Some((key, value)) = line.split_once(':') {
+                let (key, value) = (key.trim(), value.trim());
+                let encrypted = if value.starts_with("encrypted(") {
+                    self.encryption.encrypt_value(&self.encryption.decrypt_value(value)?)
+                } else if self.encryption.decrypt_value(value).is_ok() {
+                    value.to_string() // already encrypted with this key
+                } else if looks_encrypted(value) {
+                    return Err(Self::wrong_key(&file_path, key).into());
+                } else {
+                    self.encryption.encrypt_value(value)
+                };
+                lines.push(format!("{}: {}", key, encrypted));
             }
         }
 
-        let mut file = File::create(&file_path)?;
+        let mut file = open_private(&file_path, false)?;
         for line in lines {
             writeln!(file, "{}", line)?;
         }
@@ -507,8 +526,10 @@ impl ParameterCompleter {
         };
 
         self.log(format!("Loading values from file: {}", file_path).as_str());
-        let file = File::open(file_path)?;
+        let file = File::open(&file_path)?;
         let reader = io::BufReader::new(file);
+        // Collected separately so that a file with a bad value adds nothing.
+        let mut loaded = HashMap::new();
 
         for line in reader.lines() {
             let line = line?;
@@ -517,10 +538,15 @@ impl ParameterCompleter {
                 if parts.len() == 2 {
                     let key = parts[0].trim().to_owned();
                     let value = parts[1].trim().to_owned();
-                    values_map.insert(key, self.encryption.decrypt_value(&value));
+                    let plain = self
+                        .encryption
+                        .decrypt_value(&value)
+                        .map_err(|_| Self::wrong_key(&file_path, &key))?;
+                    loaded.insert(key, plain);
                 }
             }
         }
+        values_map.extend(loaded);
         Ok(())
     }
 
@@ -541,7 +567,7 @@ impl ParameterCompleter {
 
         self.log(format!("File path: {}", file_path).as_str());
 
-        let mut file = File::create(file_path)?;
+        let mut file = open_private(&file_path, false)?;
         for (key, value) in values.iter() {
             let encrypted_value = self.encryption.encrypt_value(value);
             writeln!(file, "{}: {}", key, encrypted_value)?;
@@ -566,7 +592,7 @@ impl ParameterCompleter {
             format!("{}/parameters_{}.txt", store_dir, base_path)
         };
 
-        let mut file = File::create(file_path)?;
+        let mut file = open_private(&file_path, false)?;
         for (path, children) in parameters.iter() {
             writeln!(file, "{}: {:?}", path, children)?;
         }
@@ -713,13 +739,25 @@ impl ParameterCompleter {
     pub fn load_secrets_from_cache(&mut self) {
         let path = self.secrets_cache_file();
         if let Ok(file) = File::open(&path) {
+            let mut skipped = 0;
             for line in BufReader::new(file).lines().flatten() {
                 if let Some(colon) = line.find(": ") {
                     let name = line[..colon].to_string();
                     let enc = &line[colon + 2..];
-                    let value = self.encryption.decrypt_value(enc);
-                    self.secrets.insert(name, value);
+                    match self.encryption.decrypt_value(enc) {
+                        Ok(value) => {
+                            self.secrets.insert(name, value);
+                        }
+                        Err(_) => skipped += 1,
+                    }
                 }
+            }
+            if skipped > 0 {
+                eprintln!(
+                    "Warning: skipped {} cached secret(s) in {} that DAPS_ENCRYPTION_KEY cannot \
+                     decrypt. Fetch them again with `daps secret-get NAME`.",
+                    skipped, path
+                );
             }
         }
     }
@@ -741,7 +779,7 @@ impl ParameterCompleter {
                 }
             }
         }
-        let mut file = fs::OpenOptions::new().append(true).create(true).open(&path)?;
+        let mut file = open_private(&path, true)?;
         writeln!(file, "{}: {}", name, encrypted)?;
         Ok(())
     }
@@ -846,5 +884,118 @@ impl ParameterCompleter {
         }
 
         Ok(results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_store(name: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("daps-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir.to_string_lossy().into_owned()
+    }
+
+    fn completer(store: &str, key: &str) -> ParameterCompleter {
+        ParameterCompleter::new(
+            Region::UsEast1,
+            "/".to_string(),
+            false,
+            store.to_string(),
+            false,
+            Encryption::new(true, key.to_string()),
+        )
+    }
+
+    /// Writes a cache holding /app/url and one secret.
+    fn write_cache(store: &str, key: &str) {
+        let mut c = completer(store, key);
+        ParameterCompleter::process_parameter_path("/app/url", &mut c.parameters);
+        c.values.insert("/app/url".to_string(), "http://x:1".to_string());
+        c.write_parameters_to_file("_", &c.parameters).unwrap();
+        c.write_values_to_file("_", &c.values).unwrap();
+        c.cache_secret("s1", "hidden").unwrap();
+    }
+
+    #[tokio::test]
+    async fn right_key_loads_and_wrong_key_stops() {
+        let store = temp_store("load");
+        write_cache(&store, "a");
+
+        let mut good = completer(&store, "a");
+        good.load_parameters().await.unwrap();
+        assert_eq!(good.values["/app/url"], "http://x:1");
+        assert_eq!(good.secrets["s1"], "hidden");
+
+        let mut bad = completer(&store, "b");
+        let err = bad.load_parameters().await.unwrap_err();
+        assert!(err.is::<DecryptError>());
+        assert!(err.to_string().contains("DAPS_ENCRYPTION_KEY"));
+        assert!(bad.values.is_empty());
+        bad.load_secrets_from_cache();
+        assert!(bad.secrets.is_empty());
+        fs::remove_dir_all(&store).unwrap();
+    }
+
+    #[tokio::test]
+    async fn another_cache_with_a_different_key_is_skipped() {
+        let store = temp_store("merge");
+        write_cache(&store, "a");
+        let other = completer(&store, "b");
+        let values = HashMap::from([("/old/x".to_string(), "v".to_string())]);
+        other.write_values_to_file("_old_", &values).unwrap();
+
+        let mut c = completer(&store, "a");
+        c.load_parameters().await.unwrap();
+        assert_eq!(c.values.len(), 1);
+        fs::remove_dir_all(&store).unwrap();
+    }
+
+    #[tokio::test]
+    async fn migrate_encrypts_plain_text_once_and_refuses_a_wrong_key() {
+        let store = temp_store("migrate");
+        let c = completer(&store, "a");
+        let file = c.get_file_path("_", "values");
+        fs::write(&file, "/app/url: http://x:1\n").unwrap();
+
+        c.migrate_encryption().await.unwrap();
+        let first = fs::read_to_string(&file).unwrap();
+        assert!(!first.contains("http"));
+        c.migrate_encryption().await.unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), first);
+
+        assert!(completer(&store, "b").migrate_encryption().await.is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), first);
+
+        let mut values = HashMap::new();
+        c.load_values_from_file("_", &mut values).unwrap();
+        assert_eq!(values["/app/url"], "http://x:1");
+        fs::remove_dir_all(&store).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cache_files_are_private_and_old_ones_are_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &str| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let store = temp_store("mode");
+        write_cache(&store, "a");
+        assert_eq!(mode(&store), 0o700);
+        let files = ["parameters", "values", "secrets"].map(|t| format!("{}/{}__.txt", store, t));
+        for f in &files {
+            assert_eq!(mode(f), 0o600);
+            fs::set_permissions(f, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let unrelated = format!("{}/notes.txt", store);
+        fs::write(&unrelated, "").unwrap();
+        fs::set_permissions(&unrelated, fs::Permissions::from_mode(0o644)).unwrap();
+
+        completer(&store, "a");
+        for f in &files {
+            assert_eq!(mode(f), 0o600);
+        }
+        assert_eq!(mode(&unrelated), 0o644);
+        fs::remove_dir_all(&store).unwrap();
     }
 }

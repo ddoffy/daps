@@ -3,6 +3,7 @@ use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::{Engine as _, engine::general_purpose};
 use rand::{Rng, thread_rng};
 use sha2::{Digest, Sha256};
+use std::fmt;
 
 /// Returns the cache encryption key, or an error message if it is missing or blank.
 /// There is deliberately no fallback: a key in public source code protects nothing.
@@ -15,6 +16,32 @@ pub fn require_key(value: Option<String>) -> Result<String, String> {
              If you used daps without a key before, see \"Upgrading from the default key\" in the README."
             .to_string()),
     }
+}
+
+/// A cached value that could not be decrypted, usually because the key changed.
+pub struct DecryptError(pub String);
+
+impl fmt::Display for DecryptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+// `main` prints errors with Debug, so keep it readable.
+impl fmt::Debug for DecryptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for DecryptError {}
+
+/// Whether text has the shape `encrypt_value` produces: base64 of a 12-byte
+/// nonce, the ciphertext and a 16-byte tag.
+pub fn looks_encrypted(value: &str) -> bool {
+    general_purpose::STANDARD
+        .decode(value)
+        .is_ok_and(|bytes| bytes.len() >= 28)
 }
 
 pub struct Encryption {
@@ -60,26 +87,26 @@ impl Encryption {
         general_purpose::STANDARD.encode(result)
     }
 
-    pub fn decrypt_value(&self, value: &str) -> String {
+    pub fn decrypt_value(&self, value: &str) -> Result<String, DecryptError> {
         // If encryption is disabled, return the value as is
         if !self.enabled {
-            return value.to_string();
+            return Ok(value.to_string());
         }
 
         // Check if this is our old format placeholder
         if value.starts_with("encrypted(") && value.ends_with(")") {
-            return value.replace("encrypted(", "").replace(")", "");
+            return Ok(value.replace("encrypted(", "").replace(")", ""));
         }
 
         // Decode base64
         let decoded = match general_purpose::STANDARD.decode(value) {
             Ok(d) => d,
-            Err(_) => return String::from("decryption error: invalid base64"),
+            Err(_) => return Err(DecryptError("invalid base64".to_string())),
         };
 
         // Need at least 12 bytes for the nonce
         if decoded.len() <= 12 {
-            return String::from("decryption error: data too short");
+            return Err(DecryptError("data too short".to_string()));
         }
 
         // Extract nonce and ciphertext
@@ -98,8 +125,8 @@ impl Encryption {
         // Decrypt
         match cipher.decrypt(nonce, ciphertext) {
             Ok(plaintext) => String::from_utf8(plaintext)
-                .unwrap_or_else(|_| String::from("decryption error: invalid utf8")),
-            Err(_) => String::from("decryption error: authentication failed"),
+                .map_err(|_| DecryptError("invalid utf8".to_string())),
+            Err(_) => Err(DecryptError("wrong key or damaged data".to_string())),
         }
     }
 }
@@ -124,7 +151,7 @@ mod tests {
     #[test]
     fn value_round_trips_only_with_the_same_key() {
         let encrypted = Encryption::new(true, "a".to_string()).encrypt_value("secret");
-        assert_eq!(Encryption::new(true, "a".to_string()).decrypt_value(&encrypted), "secret");
-        assert_ne!(Encryption::new(true, "b".to_string()).decrypt_value(&encrypted), "secret");
+        assert_eq!(Encryption::new(true, "a".to_string()).decrypt_value(&encrypted).unwrap(), "secret");
+        assert!(Encryption::new(true, "b".to_string()).decrypt_value(&encrypted).is_err());
     }
 }

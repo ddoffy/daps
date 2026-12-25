@@ -10,6 +10,5 @@ pub async fn set_value(
 ) -> Result<String, Box<dyn std::error::Error>> {
     helper.completer.log(&format!("Setting parameter: {}", path));
     let value = helper.completer.change_value(path, value.to_string()).await?;
-    helper.completer.log(&format!("Set value: {}", value));
     Ok(value)
 }

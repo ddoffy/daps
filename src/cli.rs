@@ -307,7 +307,7 @@ pub async fn run(
         // ── migrate ────────────────────────────────────────────────────────
         Subcommand::Migrate => {
             let mut helper = make_helper(
-                region, base_path, refresh_cache, store_dir, verbose, encryption_key, true,
+                region, base_path, refresh_cache, store_dir, verbose, encryption_key, false,
             ).await?;
             migration(&mut helper).await?;
             eprintln!("Migration complete.");
