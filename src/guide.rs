@@ -39,13 +39,14 @@ CACHE (local files; reload/refresh read AWS)
   migrate             encrypt values still cached as plain text
 
 WRITE - these change AWS. Confirm with the user first.
-  set PATH [VALUE]    update an existing parameter
-  insert PATH VALUE [-t TYPE]   create one; TYPE is String (default),
-                      StringList or SecureString
-  secret-set NAME [VALUE]       update an existing secret
-  secret-create NAME VALUE [-d DESCRIPTION]   create a secret
+  set PATH [VALUE]    [ASK USER FIRST] update an existing parameter
+  insert PATH VALUE [-t TYPE]   [ASK USER FIRST] create a parameter
+                      TYPE is String (default), StringList or SecureString
+  secret-set NAME [VALUE]   [ASK USER FIRST] update an existing secret
+  secret-create NAME VALUE [-d DESCRIPTION]   [ASK USER FIRST] create a secret
   set and secret-set read the value from stdin when it is piped, so it
-  stays out of shell history:  printf %s \"$V\" | daps set /app/key
+  stays out of shell history:
+    printf %s \"$V\" | daps set /app/key   # ASK USER FIRST
 
 LOCAL CACHE
   Lives in --store-dir and is encrypted with the DAPS_ENCRYPTION_KEY
@@ -241,6 +242,24 @@ mod tests {
     #[test]
     fn guide_is_small() {
         assert!(full_guide(GUIDE).len() <= 4096);
+    }
+
+    // Agents search the guide with grep, which drops the section heading.
+    #[test]
+    fn every_write_command_line_carries_the_warning() {
+        for cmd in ["set ", "insert ", "secret-set ", "secret-create "] {
+            let lines: Vec<&str> = GUIDE
+                .lines()
+                .filter(|l| {
+                    l.strip_prefix("  ").is_some_and(|r| r.starts_with(cmd) && !r.starts_with("set and"))
+                        || l.contains(&format!("daps {}", cmd))
+                })
+                .collect();
+            assert!(!lines.is_empty(), "{} is missing from the guide", cmd);
+            for l in lines {
+                assert!(l.contains("ASK USER FIRST"), "no warning on: {}", l);
+            }
+        }
     }
 
     #[test]

@@ -91,7 +91,7 @@ mkdir -p ~/.claude/skills && cp -r skills/daps ~/.claude/skills/
 ```
 
 In Claude Code it adds about 40 tokens to every session and about 290 more when it is used. The full guide is
-about 1,050.
+about 1,120.
 
 ### `daps guide`
 
